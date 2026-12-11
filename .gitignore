@@ -1,0 +1,24 @@
+# Moi truong Python / Node: tao lai bang pip install / npm install
+.venv/
+.venv_broken/
+__pycache__/
+*.pyc
+web/node_modules/
+
+# File danh cho agent (Claude), khong phai bai lam
+CLAUDE.md
+AGENTS.md
+.claude/
+NEXT_STEPS.md
+REPORT_*.md
+
+# Anh khuon mat: dataset, frame da nhan dien (va DB tro toi chung). File xuat trong history/ van dua len
+Dataset/
+dataset.zip
+data/
+*.jpg
+*.jpeg
+
+# Checkpoint FaceNet: file .data 107 MB vuot gioi han 100 MB/file cua GitHub.
+# Pipeline chi dung ban frozen Models/20180402-114759.pb (co trong repo).
+Models/model-20180402-114759.*

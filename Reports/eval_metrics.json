@@ -1,0 +1,89 @@
+{
+  "classifier": "facemodel_th1.01.pkl",
+  "accuracy": 1.0,
+  "n_train": 599,
+  "n_test": 31,
+  "train_per_class": {
+    "DoThaiHau": 200,
+    "NguyenTrungHieu": 199,
+    "TranThanhHung": 200
+  },
+  "test_per_class": {
+    "DoThaiHau": 20,
+    "NguyenTrungHieu": 10,
+    "TranThanhHung": 1
+  },
+  "labels": [
+    "DoThaiHau",
+    "NguyenTrungHieu",
+    "TranThanhHung"
+  ],
+  "confusion": [
+    [
+      20,
+      0,
+      0
+    ],
+    [
+      0,
+      10,
+      0
+    ],
+    [
+      0,
+      0,
+      1
+    ]
+  ],
+  "confidence": {
+    "min": 0.6992,
+    "mean": 0.9578
+  },
+  "learning_curve": [
+    {
+      "n": 1,
+      "mean": 0.9903,
+      "std": 0.0207
+    },
+    {
+      "n": 2,
+      "mean": 0.9935,
+      "std": 0.0129
+    },
+    {
+      "n": 3,
+      "mean": 0.9903,
+      "std": 0.0207
+    },
+    {
+      "n": 5,
+      "mean": 1.0,
+      "std": 0.0
+    },
+    {
+      "n": 10,
+      "mean": 1.0,
+      "std": 0.0
+    },
+    {
+      "n": 20,
+      "mean": 1.0,
+      "std": 0.0
+    },
+    {
+      "n": 50,
+      "mean": 1.0,
+      "std": 0.0
+    },
+    {
+      "n": 100,
+      "mean": 1.0,
+      "std": 0.0
+    },
+    {
+      "n": 150,
+      "mean": 1.0,
+      "std": 0.0
+    }
+  ]
+}
