@@ -19,6 +19,7 @@ Cai tren Pi (Raspberry Pi OS):
 
 Chay:
     python3 pi_client.py --server http://<IP laptop>:8000
+    python3 pi_client.py --transport kafka --kafka <IP laptop>:9092 --room <Room ID>
 Thu tren laptop khong can Pi:
     python pi_client.py --source webcam
     python pi_client.py --source Dataset/test_image --fps 2 --count 30
@@ -45,6 +46,11 @@ CLIENT_STAGES = ("capture_ms", "encode_ms", "rtt_ms", "network_ms", "display_ms"
 def parse_args():
     ap = argparse.ArgumentParser(description="Client nhan dien khuon mat cho Raspberry Pi")
     ap.add_argument("--server", default="http://127.0.0.1:8000", help="dia chi Edge Server")
+    ap.add_argument("--transport", choices=("http", "kafka"), default="http", help="giao thuc gui anh")
+    ap.add_argument("--kafka", default=os.environ.get("LAB5_KAFKA", "192.168.1.10:9092"),
+                    help="dia chi Kafka broker")
+    ap.add_argument("--room", default="", help="Room ID")
+    ap.add_argument("--client-id", default=socket.gethostname(), help="ma client")
     ap.add_argument("--source", default="picamera",
                     help="picamera | webcam | thu muc anh (de thu khong can Pi)")
     ap.add_argument("--width", type=int, default=640)
@@ -139,13 +145,14 @@ class EventLog:
 
 # ---------------------------------------------------------------- goi server va do thoi gian
 
-def recognize_remote(session, server, jpeg, prev_timing=None, timeout=5.0, token="", source=""):
+def recognize_remote(session, server, jpeg, prev_timing=None, timeout=5.0, token="", source="",
+                     client_id="", room_id=""):
     """Gui 1 anh JPEG len server va cho ket qua.
 
     Tra ve (ket_qua_json, rtt_ms). rtt_ms tinh tu luc bat dau gui anh den luc nhan va doc xong
     ket qua, gom mang di + xu ly tren server + mang ve.
     """
-    headers = {"Content-Type": "image/jpeg", "X-Client-Id": socket.gethostname()}
+    headers = {"Content-Type": "image/jpeg", "X-Client-Id": client_id, "X-Room-Id": room_id}
     if source:
         # Nguon anh: picamera = Pi that; webcam / folder = gia lap tren may khac
         headers["X-Source"] = source
@@ -165,7 +172,16 @@ def recognize_remote(session, server, jpeg, prev_timing=None, timeout=5.0, token
     return result, ms_since(started)
 
 
-def measure_once(frames, session, args, prev_timing=None, show=None):
+def recognize_kafka(client, jpeg, seq, room_id, source, prev_timing, timeout):
+    """Gui anh qua Kafka va do thoi gian vong di ve."""
+    started = time.perf_counter()
+    result = client.request(jpeg, seq, room_id, source, prev_timing, timeout)
+    if result.get("status") == "error":
+        raise RuntimeError(result.get("error", "Kafka xu ly loi"))
+    return result, ms_since(started)
+
+
+def measure_once(frames, session, args, prev_timing=None, show=None, seq=None):
     """Chup, gui, nhan va hien 1 frame. Tra ve (ket_qua, timing, thong_tin_frame).
 
     Nem requests.RequestException neu gui loi.
@@ -184,8 +200,16 @@ def measure_once(frames, session, args, prev_timing=None, show=None):
     jpeg = buf.tobytes()
     timing["encode_ms"] = ms_since(started)
 
-    result, timing["rtt_ms"] = recognize_remote(session, args.server, jpeg, prev_timing, args.timeout, args.token,
-                                           args.source if args.source in ("picamera", "webcam") else "folder")
+    source = args.source if args.source in ("picamera", "webcam") else "folder"
+    if args.transport == "kafka":
+        payload = None
+        if prev_timing:
+            payload = {k: prev_timing[k] for k in CLIENT_STAGES}
+            payload["id"] = prev_timing.get("server_id")
+        result, timing["rtt_ms"] = recognize_kafka(session, jpeg, seq, args.room, source, payload, args.timeout)
+    else:
+        result, timing["rtt_ms"] = recognize_remote(session, args.server, jpeg, prev_timing, args.timeout,
+                                                   args.token, source, args.client_id, args.room)
     timing["server_id"] = result.get("id")
     server = result.get("timing", {})
     timing["server"] = server
@@ -254,17 +278,28 @@ def make_display():
 def main():
     args = parse_args()
     args.server = args.server.rstrip("/")
-    session = requests.Session()  # Giu ket noi TCP giua cac frame, do bot thoi gian bat tay
-
-    try:
-        health = session.get(f"{args.server}/api/health", timeout=args.timeout).json()
-    except requests.RequestException as e:
-        raise SystemExit(f"Khong ket noi duoc server {args.server}: {e}")
-    print(f"Server OK, lop: {', '.join(health['classes'])}")
+    if args.transport == "kafka":
+        if (Path(__file__).parent / "kafka_io.py").exists():
+            from kafka_io import KafkaClient
+        else:
+            from src.kafka_io import KafkaClient
+        try:
+            session = KafkaClient(args.kafka, args.client_id)
+        except RuntimeError as e:
+            raise SystemExit(str(e)) from e
+        health = {"classes": []}
+    else:
+        session = requests.Session()  # Giu ket noi TCP giua cac frame, do bot thoi gian bat tay
+        try:
+            health = session.get(f"{args.server}/api/health", timeout=args.timeout).json()
+        except requests.RequestException as e:
+            raise SystemExit(f"Khong ket noi duoc server {args.server}: {e}")
+        print(f"Server OK, lop: {', '.join(health['classes'])}")
 
     log = EventLog(args.log_dir)
-    log.write("run", f"bat dau phien, server {args.server}, nguon {args.source}",
-              config={k: v for k, v in vars(args).items()}, client=socket.gethostname(),
+    endpoint = args.kafka if args.transport == "kafka" else args.server
+    log.write("run", f"bat dau phien, server {endpoint}, nguon {args.source}",
+              config={k: v for k, v in vars(args).items()}, client=args.client_id,
               classes=health["classes"])
     print(f"Ghi log: {log.path}")
 
@@ -273,13 +308,15 @@ def main():
     min_gap = 1 / args.fps if args.fps > 0 else 0
     frames = open_source(args)
     show = make_display() if args.show else None
+    frame_seq = itertools.count(1)
 
     try:
         while not args.count or len(timings) < args.count:
             loop_started = time.perf_counter()
             try:
-                result, timing, info = measure_once(frames, session, args, prev_timing, show)
-            except (requests.RequestException, ValueError) as e:
+                result, timing, info = measure_once(frames, session, args, prev_timing, show,
+                                                    next(frame_seq))
+            except (requests.RequestException, TimeoutError, RuntimeError, ValueError) as e:
                 faults += 1
                 log.write("fault", f"gui anh loi: {e}", level="warn")
                 print(f"Loi: {e}")
@@ -311,6 +348,7 @@ def main():
             print_summary(stats)
             print(f"Ket qua: {counts}")
         log.close()
+        session.close()
         if args.show:
             cv2.destroyAllWindows()
         print(f"Log: {log.path}")

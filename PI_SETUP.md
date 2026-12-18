@@ -98,6 +98,30 @@ Tùy chọn hay dùng:
 | `--width 1280 --height 720` | Đổi độ phân giải (chậm hơn) |
 | `--quality 70` | Chất lượng JPEG thấp hơn, ảnh nhẹ hơn |
 
+## Chạy client Kafka trên Pi
+
+Máy Hậu chạy broker Docker và Pi; máy thành viên chạy Edge Server cùng web. Trên laptop, chép thêm file Kafka vào cùng thư mục với `pi_client.py` trên Pi:
+
+```powershell
+scp pi/kafka_io.py <user>@knight3007.local:~/lab5/
+```
+
+Trên Pi, cài thư viện và chạy (thay `<IP>` bằng IP LAN máy broker, `<ten>` bằng tên client):
+
+```bash
+python3 -m pip install --user --break-system-packages kafka-python
+cd ~/lab5
+python3 pi_client.py --transport kafka --kafka <IP>:9092 --room A101 --client-id <ten> --source picamera
+```
+
+`--source` có thể là `webcam` hoặc đường dẫn thư mục ảnh. Mở cổng TCP 9092 trên tường lửa **máy broker** bằng PowerShell **Run as Administrator**:
+
+```powershell
+New-NetFirewallRule -DisplayName "Lab5 Kafka 9092" -Direction Inbound -Protocol TCP -LocalPort 9092 -Action Allow
+```
+
+Nếu không kết nối được, kiểm tra IP LAN máy broker và hai máy cùng mạng. Xem [README.md](README.md) để tạo topic, kiểm tra broker và bật Kafka trên Edge Server.
+
 ## 7. Lấy log về laptop
 
 Mỗi lần chạy, Pi ghi `~/lab5/logs/<ngày-giờ>.jsonl`: mỗi dòng `recog` là một lần nhận diện kèm thời gian từng giai đoạn, dòng `summary` cuối là thống kê. Chép về laptop:

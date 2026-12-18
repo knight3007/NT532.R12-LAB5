@@ -2,6 +2,9 @@ tensorflow
 keras
 scikit-learn
 opencv-python<5
+kafka-python
+scipy
+six
 h5py
 matplotlib
 Pillow

@@ -10,12 +10,13 @@ import json
 import sqlite3
 import statistics
 import threading
+import time
 from pathlib import Path
 
 SERVER_STAGES = ("read_ms", "decode_ms", "queue_ms", "detect_ms", "embed_ms", "classify_ms",
                  "annotate_ms", "server_ms")
 CLIENT_STAGES = ("capture_ms", "encode_ms", "rtt_ms", "network_ms", "display_ms", "total_ms")
-COLUMNS = ("id", "time", "client", "status", "name", "confidence", "n_faces", "faces", "width", "height",
+COLUMNS = ("id", "time", "client", "room_id", "status", "name", "confidence", "n_faces", "faces", "width", "height",
            "image_kb", *SERVER_STAGES, *CLIENT_STAGES)
 
 SCHEMA = f"""
@@ -23,6 +24,7 @@ CREATE TABLE IF NOT EXISTS recognitions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     time REAL NOT NULL,
     client TEXT,
+    room_id TEXT,
     status TEXT NOT NULL,
     name TEXT NOT NULL,
     confidence REAL,
@@ -56,13 +58,16 @@ class Store:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA synchronous=NORMAL")
         self.db.executescript(SCHEMA)
+        if "room_id" not in {r[1] for r in self.db.execute("PRAGMA table_info(recognitions)")}:
+            self.db.execute("ALTER TABLE recognitions ADD COLUMN room_id TEXT")
         self.lock = threading.Lock()  # Flask da luong, sqlite3 dung chung 1 ket noi
 
     def add(self, event):
         """Luu 1 lan nhan dien, tra ve id."""
         timing = event["timing"]
         row = {
-            "time": event["time"], "client": event["client"], "status": event["status"],
+            "time": event["time"], "client": event["client"], "room_id": event.get("room_id"),
+            "status": event["status"],
             "name": event["name"], "confidence": event["confidence"], "n_faces": len(event["faces"]),
             "faces": json.dumps(event["faces"]), "width": event["size"][0], "height": event["size"][1],
             "image_kb": event["image_kb"], **{k: timing.get(k) for k in SERVER_STAGES},
@@ -97,7 +102,7 @@ class Store:
             self.db.commit()
 
     @staticmethod
-    def _filters(status=None, name=None, since=None):
+    def _filters(status=None, name=None, since=None, room=None):
         where, args = [], []
         if status:
             where.append("status = ?")
@@ -108,6 +113,9 @@ class Store:
         if since:
             where.append("time >= ?")
             args.append(since)
+        if room:
+            where.append("room_id = ?")
+            args.append(room)
         return (" WHERE " + " AND ".join(where)) if where else "", args
 
     @staticmethod
@@ -116,8 +124,8 @@ class Store:
         d["faces"] = json.loads(d["faces"] or "[]")
         return d
 
-    def history(self, limit=50, offset=0, status=None, name=None):
-        where, args = self._filters(status, name)
+    def history(self, limit=50, offset=0, status=None, name=None, room=None):
+        where, args = self._filters(status, name, room=room)
         with self.lock:
             total = self.db.execute(f"SELECT COUNT(*) FROM recognitions{where}", args).fetchone()[0]
             rows = self.db.execute(
@@ -155,5 +163,6 @@ class Store:
         out = io.StringIO()
         writer = csv.writer(out)
         writer.writerow(COLUMNS)
-        writer.writerows(tuple(r) for r in rows)
+        writer.writerows(tuple(time.strftime("%H:%M:%S %d/%m/%Y", time.localtime(r["time"]))
+                              if c == "time" else r[c] for c in COLUMNS) for r in rows)
         return out.getvalue()

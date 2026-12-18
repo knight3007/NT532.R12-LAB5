@@ -6,17 +6,17 @@ va ket qua len web dashboard.
 API:
     GET  /                 web dashboard (React, build trong web/dist)
     POST /api/recognize    body JPEG tho (Content-Type: image/jpeg) hoac multipart truong `image`
-                           header tuy chon: X-Client-Id, X-Source (picamera | webcam | folder),
+                           header tuy chon: X-Client-Id, X-Room-Id, X-Source (picamera | webcam | folder),
                            X-Prev-Timing (JSON thoi gian phia Pi cua frame truoc: id cua frame do, capture_ms,
                            encode_ms, rtt_ms, network_ms, display_ms, total_ms),
                            X-Api-Key (bat buoc neu server chay voi bien moi truong LAB5_TOKEN)
                            anh toi da MAX_UPLOAD_MB (mac dinh 5 MB), lon hon -> 413
-                           -> JSON {id, status, name, confidence, faces[{name, confidence, bbox}], process_ms, timing}
+                           -> JSON {id, status, name, confidence, faces[{name, confidence, bbox}], process_ms, timing, room_id}
     GET  /api/health       trang thai server va Pi
-    GET  /api/history      lich su trong SQLite (?limit, offset, status, name)
+    GET  /api/history      lich su trong SQLite (?limit, offset, status, name, room)
     GET  /api/stats        thong ke thoi gian tung buoc va so luong theo trang thai (?limit)
     GET  /api/export.csv   toan bo lich su dang CSV (luu them 1 ban vao history/)
-    GET  /api/export.html  lich su dang trang HTML doc lap (bang + anh nho), loc ?status= &name=, luu vao history/
+    GET  /api/export.html  lich su dang trang HTML doc lap (bang + anh nho), loc ?status= &name= &room=, luu vao history/
     GET  /api/model        thong tin model va ket qua danh gia trong Reports/
     GET  /api/events       Server-Sent Events: moi ket qua moi
     GET  /stream.mjpg      video MJPEG frame moi nhat co ve khung mat
@@ -25,6 +25,7 @@ API:
     POST /recog            API cu cho client.py (form `image` Base64) -> tra ve ten dang text
 
 Chay: python src/face_rec_flask.py   (nghe 0.0.0.0:8000)
+Kafka: LAB5_KAFKA=host:9092 bat consumer send_image va producer receive_result.
 Bien moi truong: LAB5_TOKEN (khoa cho API ghi), LAB5_FRAMES_KEEP (so anh giu lai, mac dinh 5000)
 """
 import os
@@ -327,23 +328,35 @@ def api_recognize():
     response da gui xong, nen khong cong vao vong gui -> nhan cua Pi.
     """
     request_started = time.perf_counter()
-    received_at = time.time()
     denied = check_token()
     if denied:
         return denied
-    timing = {}
-
     started = time.perf_counter()
     if "image" in request.files:
         data = request.files["image"].read()
     else:
         data = request.get_data()
-    timing["read_ms"] = ms_since(started)
+    read_ms = ms_since(started)
+    result, after_send = process_frame(
+        data, request.headers.get("X-Client-Id", request.remote_addr),
+        request.headers.get("X-Source", ""), request.headers.get("X-Room-Id", ""),
+        json_header("X-Prev-Timing"), request_started, read_ms)
+    if after_send is None:
+        return jsonify({"error": result["error"]}), 400
+    response = jsonify(result)
+    response.call_on_close(after_send)
+    return response
+
+
+def process_frame(data, client, source, room_id, prev_timing, request_started, read_ms):
+    """Nhan dien JPEG cho HTTP hoac Kafka; viec phu chay sau khi gui ket qua."""
+    received_at = time.time()
+    timing = {"read_ms": read_ms}
 
     started = time.perf_counter()
     frame_bgr = decode_jpeg(data)
     if frame_bgr is None:
-        return jsonify({"error": "Khong doc duoc anh JPEG"}), 400
+        return {"status": "error", "error": "Khong doc duoc anh JPEG"}, None
     frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
     timing["decode_ms"] = ms_since(started)
 
@@ -351,11 +364,10 @@ def api_recognize():
     process_ms = round(timing["detect_ms"] + timing["embed_ms"] + timing["classify_ms"], 1)
 
     best = faces[0] if faces else {"name": NOT_DETECTED, "confidence": 0.0}
-    client = request.headers.get("X-Client-Id", request.remote_addr)
-    source = request.headers.get("X-Source", "")
     event = {
         "time": received_at,
         "client": client,
+        "room_id": room_id,
         # Nguon anh do client khai (header X-Source): picamera = Pi that, webcam/folder = gia lap.
         # Khong doan theo IP: qua SSH tunnel, Pi that cung goi tu 127.0.0.1
         "source": source,
@@ -386,16 +398,14 @@ def api_recognize():
     # Pi chi biet thoi gian vong cua frame truoc sau khi da nhan ket qua, nen gui kem frame nay.
     # Pi gui kem id cua frame do (null neu frame do khong duoc luu); client cu khong gui id
     # thi dung frame gan nhat cua client nay (None neu frame do khong duoc luu).
-    prev_timing = json_header("X-Prev-Timing")
     if prev_timing and "id" in prev_timing:
         prev_id = prev_timing["id"] if isinstance(prev_timing["id"], int) else None
     else:
         prev_id = hub.last_row.get(client)
     hub.last_row[client] = event["id"]
 
-    response = jsonify({k: event[k] for k in ("id", "status", "name", "confidence", "faces", "process_ms", "timing")})
+    result = {k: event[k] for k in ("id", "status", "name", "confidence", "faces", "process_ms", "timing", "room_id")}
 
-    @response.call_on_close
     def after_send():
         try:
             if saved:
@@ -408,7 +418,7 @@ def api_recognize():
         except Exception as e:  # Loi o day khong duoc lam hong response da gui
             print(f"Loi sau khi tra ket qua frame {event['id']}: {e}")
 
-    return response
+    return result, after_send
 
 
 def lan_addresses():
@@ -447,7 +457,7 @@ def api_history():
     limit = min(max(request.args.get("limit", default=50, type=int), 1), 500)
     offset = max(request.args.get("offset", default=0, type=int), 0)
     return jsonify(store.history(limit, offset, request.args.get("status") or None,
-                                 request.args.get("name") or None))
+                                 request.args.get("name") or None, request.args.get("room") or None))
 
 
 @app.route("/api/stats")
@@ -500,7 +510,8 @@ def thumb_data_uri(row_id):
 def api_export_html():
     status = request.args.get("status") or None
     name = request.args.get("name") or None
-    rows = store.history(1_000_000, 0, status, name)["rows"]
+    room = request.args.get("room") or None
+    rows = store.history(1_000_000, 0, status, name, room)["rows"]
 
     def ms(x):
         return "&mdash;" if x is None else (f"{x:.1f}" if x < 10 else f"{round(x)}")
@@ -515,22 +526,24 @@ def api_export_html():
         cells = [
             f"<td>{r['id']}</td>", f"<td>{when}</td>",
             f"<td class=muted>{html.escape(str(r['client']))}</td>",
+            f"<td class=muted>{html.escape(str(r['room_id'] or ''))}</td>",
             f"<td><span class='badge {tone}'>{html.escape(r['name'])}</span></td>",
             f"<td class=r>{conf}</td>", f"<td class=r>{r['n_faces']}</td>",
             *(f"<td class=r>{ms(r[k])}</td>" for k in ("detect_ms", "embed_ms", "server_ms", "rtt_ms", "total_ms")),
             f"<td class=r>{r['image_kb']} KB</td>", f"<td>{img}</td>",
         ]
         body.append("<tr>" + "".join(cells) + "</tr>")
-    filt = ", ".join(x for x in (status and f"trang thai {status}", name and f"nguoi {name}") if x) or "tat ca"
+    filt = ", ".join(x for x in (status and f"trang thai {status}", name and f"nguoi {name}",
+                                  room and f"phong {room}") if x) or "tat ca"
     page = f"""<!DOCTYPE html>
 <html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Lich su nhan dien khuon mat</title><style>{EXPORT_CSS}</style></head>
 <body><div class="card">
 <h1>Lịch sử nhận diện ({len(rows)} lần)</h1>
 <div class="meta">Xuất lúc {time.strftime('%H:%M:%S %d/%m/%Y')} &middot; Lọc: {html.escape(filt)} &middot; ngưỡng nhận diện {RECOGNITION_THRESHOLD:.0%}</div>
-<table><thead><tr><th>#</th><th>Thời gian</th><th>Client</th><th>Kết quả</th><th class=r>Độ tin cậy</th><th class=r>Số mặt</th>
+<table><thead><tr><th>#</th><th>Thời gian</th><th>Client</th><th>Room ID</th><th>Kết quả</th><th class=r>Độ tin cậy</th><th class=r>Số mặt</th>
 <th class=r>MTCNN (ms)</th><th class=r>FaceNet (ms)</th><th class=r>Server (ms)</th><th class=r>Vòng (ms)</th><th class=r>Tổng (ms)</th><th class=r>Ảnh</th><th>Frame</th></tr></thead>
-<tbody>{''.join(body) or '<tr><td colspan=13 class=muted>Không có bản ghi nào</td></tr>'}</tbody></table>
+<tbody>{''.join(body) or '<tr><td colspan=14 class=muted>Không có bản ghi nào</td></tr>'}</tbody></table>
 </div></body></html>"""
     return export_response(page, "html", "text/html")
 
@@ -647,4 +660,13 @@ def upload_img_file():
 
 
 if __name__ == "__main__":
+    if os.environ.get("LAB5_KAFKA"):
+        import kafka_io
+
+        def kafka_handler(jpeg, meta):
+            return process_frame(jpeg, meta["client_id"], meta["source"], meta["room_id"],
+                                 meta["prev_timing"], time.perf_counter(), 0.0)
+
+        threading.Thread(target=kafka_io.serve,
+                         args=(os.environ["LAB5_KAFKA"], kafka_handler), daemon=True).start()
     app.run(host="0.0.0.0", port=8000, debug=False, threaded=True)

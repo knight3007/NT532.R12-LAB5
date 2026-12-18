@@ -1,6 +1,6 @@
 # NT532.R12 – Lab 5: Nhận diện khuôn mặt trên Edge Server
 
-Raspberry Pi 4 có Pi Camera chụp ảnh và gửi về laptop qua HTTP. Laptop đóng vai Edge Server: tìm mặt bằng MTCNN, trích đặc trưng bằng FaceNet, phân loại bằng SVM, rồi trả tên người về cho Pi. Server lưu kết quả, đo độ trễ từng giai đoạn và có web dashboard để xem trực tiếp.
+Raspberry Pi 4 có Pi Camera chụp ảnh và gửi về Edge Server qua HTTP hoặc Kafka. Server tìm mặt bằng MTCNN, trích đặc trưng bằng FaceNet, phân loại bằng SVM, rồi trả tên người về cho Pi. Server lưu kết quả, đo độ trễ từng giai đoạn và có web dashboard để xem trực tiếp.
 
 | Phần | Công nghệ |
 |---|---|
@@ -44,6 +44,8 @@ Raspberry Pi 4 có Pi Camera chụp ảnh và gửi về laptop qua HTTP. Laptop
 └────────────────────────────────────────────────────────────────┘
 ```
 
+Sơ đồ trên là luồng HTTP. Với Kafka (phần C/D): Pi (Producer) → `send_image` → broker → Edge Server (Consumer) → nhận diện → `receive_result` → Pi (Consumer) in kết quả. Server đồng thời ghi SQLite (cột `room_id`) và cập nhật web; `/api/recognize` vẫn chạy song song.
+
 ### Đo độ trễ (câu 3)
 
 Mỗi frame được đo theo các giai đoạn sau:
@@ -72,6 +74,7 @@ Ví dụ một frame trên Pi thật (ảnh 640×480, 1 mặt): tổng 182 ms = 
 .
 ├── README.md
 ├── PI_SETUP.md                 # Cài đặt và chạy client trên Raspberry Pi
+├── docker-compose.yml          # Kafka broker 1 node, KRaft
 ├── requirements.txt            # Thư viện Python cho server
 ├── capture_faces.py            # Chụp ảnh khuôn mặt từ webcam để làm dataset
 ├── pi_client.py                # Client: Pi Camera / webcam / thư mục ảnh -> server, đo độ trễ
@@ -79,6 +82,7 @@ Ví dụ một frame trên Pi thật (ảnh 640×480, 1 mặt): tổng 182 ms = 
 │
 ├── src/                        # Edge Server và pipeline huấn luyện
 │   ├── face_rec_flask.py       # Server Flask: nhận diện, API, MJPEG, SSE, xuất CSV/HTML
+│   ├── kafka_io.py             # Consumer ảnh và producer kết quả Kafka
 │   ├── store.py                # Lưu kết quả vào SQLite, thống kê độ trễ
 │   ├── align_dataset_mtcnn.py  # Cắt và căn mặt bằng MTCNN (160×160)
 │   ├── classifier.py           # Huấn luyện / đánh giá SVM trên embedding FaceNet
@@ -111,13 +115,17 @@ Ví dụ một frame trên Pi thật (ảnh 640×480, 1 mặt): tổng 182 ms = 
 │
 ├── pi/                         # Lấy từ Raspberry Pi
 │   ├── pi_client.py            # Bản đang chạy trên Pi
+│   ├── kafka_io.py             # Client Kafka cần chép cùng pi_client.py lên Pi
 │   ├── config.txt              # /boot/firmware/config.txt (camera_auto_detect=0, dtoverlay=imx219)
 │   └── logs/                   # Log JSONL các lần chạy trên Pi
 │
 ├── logs-pi/                    # Log JSONL của các lần chạy thử đầu tiên trên Pi
 ├── history/                    # File xuất lịch sử nhận diện (CSV, HTML)
 ├── scripts/
+│   ├── kafka_smoke.py          # Gửi/nhận một thông điệp để kiểm tra broker
 │   └── open_firewall.ps1       # Mở cổng 8000 trên tường lửa Windows, chỉ cho IP của Pi
+├── docs/
+│   └── TEAMMATE_SERVER.md      # Hướng dẫn chạy Edge Server trên máy thành viên
 └── backups/                    # Bản lưu web và server trước khi chỉnh giao diện
 ```
 
@@ -165,15 +173,50 @@ python src/plot_eval.py
 
 Server đọc `Models/facemodel_th1.01.pkl`. Huấn luyện ra file khác thì sửa `CLASSIFIER_PATH` trong `src/face_rec_flask.py`.
 
+## Chạy bản Kafka
+
+Máy Hậu chạy broker Docker và Pi; máy thành viên chạy Edge Server cùng web. Xem [docs/TEAMMATE_SERVER.md](docs/TEAMMATE_SERVER.md) để cài máy server. Thay `<IP>` bằng IP LAN của máy broker; broker chạy KRaft 1 node, không cần ZooKeeper.
+
+Trên máy broker, trong thư mục project (PowerShell):
+
+```powershell
+$env:LAB5_HOST_IP="<IP>"
+docker compose up -d
+docker exec kafka bash -c "cd /opt/bitnami/kafka/bin && kafka-topics.sh --create --if-not-exists --bootstrap-server <IP>:9092 --replication-factor 1 --partitions 1 --topic send_image"
+docker exec kafka bash -c "cd /opt/bitnami/kafka/bin && kafka-topics.sh --create --if-not-exists --bootstrap-server <IP>:9092 --replication-factor 1 --partitions 1 --topic receive_result"
+python scripts/kafka_smoke.py --kafka <IP>:9092
+```
+
+Mở PowerShell **Run as Administrator** trên máy broker để cho máy khác vào cổng 9092:
+
+```powershell
+New-NetFirewallRule -DisplayName "Lab5 Kafka 9092" -Direction Inbound -Protocol TCP -LocalPort 9092 -Action Allow
+```
+
+Trên máy Edge Server (PowerShell):
+
+```powershell
+$env:LAB5_KAFKA="<IP>:9092"
+python src/face_rec_flask.py
+```
+
+Chờ log `Kafka consumer da ket noi`. Không đặt `LAB5_KAFKA` thì server chỉ chạy HTTP như trước. Client trên Pi: cài `kafka-python`, chép `pi/kafka_io.py` cạnh `pi_client.py` (xem [PI_SETUP.md](PI_SETUP.md)), rồi chạy:
+
+```bash
+python3 pi_client.py --transport kafka --kafka <IP>:9092 --room A101 --client-id <ten> --source picamera
+```
+
+`--source` nhận `picamera`, `webcam` hoặc đường dẫn thư mục ảnh. `send_image`: value là JPEG, key là `client_id`, headers gồm `seq`, `room_id`, `source`, `prev_timing` (nếu có). `receive_result`: value là JSON `{id,status,name,confidence,faces,process_ms,timing,client_id,seq,room_id}`. Trang **Lịch sử** có cột và ô lọc Room ID; Timestamp dạng `HH:MM:SS dd/mm/YYYY`.
+
 ## API chính
 
 | Phương thức | Đường dẫn | Mô tả |
 |---|---|---|
-| POST | `/api/recognize` | Gửi ảnh JPEG, nhận `{id, status, name, confidence, faces, timing}` |
+| POST | `/api/recognize` | Gửi ảnh JPEG, nhận `{id, status, name, confidence, faces, process_ms, timing, room_id}` |
 | GET | `/api/health` | Trạng thái server, Pi online, FPS |
-| GET | `/api/history` | Lịch sử (`limit`, `offset`, `status`, `name`) |
+| GET | `/api/history` | Lịch sử (`limit`, `offset`, `status`, `name`, `room`) |
 | GET | `/api/stats` | Thống kê độ trễ từng giai đoạn |
-| GET | `/api/export.csv`, `/api/export.html` | Xuất lịch sử, đồng thời lưu một bản vào `history/` |
+| GET | `/api/export.csv`, `/api/export.html` | Xuất lịch sử, lưu bản vào `history/`; HTML nhận `?room=`, CSV xuất toàn bộ |
 | GET | `/api/events` | SSE: kết quả mới theo thời gian thực |
 | GET | `/stream.mjpg` | Video MJPEG có vẽ khung mặt |
 
@@ -187,3 +230,4 @@ Server đọc `Models/facemodel_th1.01.pkl`. Huấn luyện ra file khác thì s
 Biến môi trường tùy chọn:
 - `LAB5_TOKEN`: bắt buộc header `X-Api-Key` khi gửi ảnh.
 - `LAB5_FRAMES_KEEP`: số ảnh frame giữ lại, mặc định 5000.
+- `LAB5_KAFKA`: địa chỉ broker `host:9092` để bật Kafka song song với HTTP.
