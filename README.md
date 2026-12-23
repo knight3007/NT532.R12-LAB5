@@ -175,7 +175,7 @@ Server đọc `Models/facemodel_th1.01.pkl`. Huấn luyện ra file khác thì s
 
 ## Chạy bản Kafka
 
-Máy Hậu chạy broker Docker và Pi; máy thành viên chạy Edge Server cùng web. Xem [docs/TEAMMATE_SERVER.md](docs/TEAMMATE_SERVER.md) để cài máy server. Thay `<IP>` bằng IP LAN của máy broker; broker chạy KRaft 1 node, không cần ZooKeeper.
+Broker Docker, Edge Server và web chạy trên cùng một máy; Pi chỉ là client. Nếu muốn tách Edge Server sang máy khác, xem [docs/TEAMMATE_SERVER.md](docs/TEAMMATE_SERVER.md). Thay `<IP>` bằng IP LAN của máy broker; broker chạy KRaft 1 node, không cần ZooKeeper.
 
 Trên máy broker, trong thư mục project (PowerShell):
 

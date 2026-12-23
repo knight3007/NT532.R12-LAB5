@@ -100,7 +100,7 @@ Tùy chọn hay dùng:
 
 ## Chạy client Kafka trên Pi
 
-Máy Hậu chạy broker Docker và Pi; máy thành viên chạy Edge Server cùng web. Trên laptop, chép thêm file Kafka vào cùng thư mục với `pi_client.py` trên Pi:
+Laptop chạy broker Docker, Edge Server và web; Pi chỉ là client. Trên laptop, chép thêm file Kafka vào cùng thư mục với `pi_client.py` trên Pi:
 
 ```powershell
 scp pi/kafka_io.py <user>@knight3007.local:~/lab5/
@@ -114,13 +114,31 @@ cd ~/lab5
 python3 pi_client.py --transport kafka --kafka <IP>:9092 --room A101 --client-id <ten> --source picamera
 ```
 
-`--source` có thể là `webcam` hoặc đường dẫn thư mục ảnh. Mở cổng TCP 9092 trên tường lửa **máy broker** bằng PowerShell **Run as Administrator**:
+`--source` có thể là `webcam` hoặc đường dẫn thư mục ảnh.
+
+**Camera USB** (không phải Pi Camera): dùng `--source webcam`. `rpicam-hello` và `vcgencmd get_camera` chỉ thấy camera cắm cổng CSI, nên báo `no cameras available` là bình thường. Nếu Pi chưa có OpenCV và không dùng `sudo`, cài vào venv rồi chạy client bằng `.venv/bin/python`:
+
+```bash
+cd ~/lab5
+python3 -m venv --system-site-packages .venv
+.venv/bin/pip install "opencv-python-headless<5" kafka-python
+```
+
+Đặt camera sao cho thấy cả khuôn mặt từ trán tới cằm, không để đèn nằm sau đầu. Mặt bị cắt hoặc ngược sáng dễ bị nhận nhầm tên.
+
+Mở cổng TCP 9092 trên tường lửa **máy broker** bằng PowerShell **Run as Administrator**:
 
 ```powershell
 New-NetFirewallRule -DisplayName "Lab5 Kafka 9092" -Direction Inbound -Protocol TCP -LocalPort 9092 -Action Allow
 ```
 
-Nếu không kết nối được, kiểm tra IP LAN máy broker và hai máy cùng mạng. Xem [README.md](README.md) để tạo topic, kiểm tra broker và bật Kafka trên Edge Server.
+Nếu đã có rule trên mà Pi vẫn bị timeout: Windows có thể đang giữ rule **Block** cho Docker (sinh ra khi bấm Cancel ở hộp thoại Allow), và Block luôn thắng Allow. Tắt rule đó (PowerShell **Run as Administrator**):
+
+```powershell
+Get-NetFirewallRule -DisplayName "com.docker.backend.exe" | Where-Object Action -eq Block | Disable-NetFirewallRule
+```
+
+Nếu vẫn không kết nối được, kiểm tra IP LAN máy broker và hai máy cùng mạng. Xem [README.md](README.md) để tạo topic, kiểm tra broker và bật Kafka trên Edge Server.
 
 ## 7. Lấy log về laptop
 
