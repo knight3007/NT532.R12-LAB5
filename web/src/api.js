@@ -19,7 +19,7 @@ export const STATUS = {
 export const STAGES = {
   capture_ms: { label: 'Chụp ảnh', where: 'Pi', desc: 'Pi lấy 1 frame từ Pi Camera', color: '#8a94a8' },
   encode_ms: { label: 'Nén JPEG', where: 'Pi', desc: 'Pi nén frame thành JPEG để gửi đi', color: '#b3a4d8' },
-  network_ms: { label: 'Mạng + HTTP', where: 'Mạng', desc: 'Gửi ảnh lên laptop, gửi kết quả về Pi và overhead HTTP (= vòng gửi→nhận − xử lý server)', color: '#2f6fde' },
+  network_ms: { label: 'Mạng + Kafka', where: 'Mạng', desc: 'Gửi ảnh lên laptop, gửi kết quả về Pi và overhead Kafka (= vòng gửi→nhận − xử lý server)', color: '#2f6fde' },
   read_ms: { label: 'Đọc request', where: 'Server', desc: 'Flask đọc phần thân request (ảnh JPEG)', color: '#9cc3a9' },
   decode_ms: { label: 'Giải mã JPEG', where: 'Server', desc: 'Giải nén JPEG thành ảnh, đổi BGR sang RGB', color: '#5fae7a' },
   queue_ms: { label: 'Chờ model', where: 'Server', desc: 'Chờ request khác dùng xong model', color: '#c9cfd9' },

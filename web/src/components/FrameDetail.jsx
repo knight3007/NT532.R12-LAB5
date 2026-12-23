@@ -60,7 +60,7 @@ export default function FrameDetail({ row, onClose, onPrev, onNext }) {
           <div className="kpis">
             <div className="kpi accent"><b>{ms(row.rtt_ms)}<small>ms</small></b><span>Vòng gửi → nhận</span></div>
             <div className="kpi"><b>{ms(row.server_ms)}<small>ms</small></b><span>Xử lý server</span></div>
-            <div className="kpi"><b>{ms(row.network_ms)}<small>ms</small></b><span>Mạng + HTTP</span></div>
+            <div className="kpi"><b>{ms(row.network_ms)}<small>ms</small></b><span>Mạng + Kafka</span></div>
             <div className="kpi"><b>{ms(row.total_ms)}<small>ms</small></b><span>Tổng đầu-cuối</span></div>
           </div>
           {!hasPi && <p className="note">Frame này chưa có thời gian phía Pi (Pi gửi kèm frame kế tiếp; frame cuối của một lần chạy sẽ không có). Chỉ có số liệu phía server.</p>}

@@ -6,7 +6,7 @@ va ket qua len web dashboard.
 API:
     GET  /                 web dashboard (React, build trong web/dist)
     POST /api/recognize    body JPEG tho (Content-Type: image/jpeg) hoac multipart truong `image`
-                           header tuy chon: X-Client-Id, X-Room-Id, X-Source (picamera | webcam | folder),
+                           header tuy chon: X-Client-Id, X-Room-Id, X-Source (picamera | usbcam | webcam | folder),
                            X-Prev-Timing (JSON thoi gian phia Pi cua frame truoc: id cua frame do, capture_ms,
                            encode_ms, rtt_ms, network_ms, display_ms, total_ms),
                            X-Api-Key (bat buoc neu server chay voi bien moi truong LAB5_TOKEN)
@@ -348,7 +348,7 @@ def api_recognize():
     return response
 
 
-def process_frame(data, client, source, room_id, prev_timing, request_started, read_ms):
+def process_frame(data, client, source, room_id, prev_timing, request_started, read_ms, kafka=None):
     """Nhan dien JPEG cho HTTP hoac Kafka; viec phu chay sau khi gui ket qua."""
     received_at = time.time()
     timing = {"read_ms": read_ms}
@@ -368,7 +368,8 @@ def process_frame(data, client, source, room_id, prev_timing, request_started, r
         "time": received_at,
         "client": client,
         "room_id": room_id,
-        # Nguon anh do client khai (header X-Source): picamera = Pi that, webcam/folder = gia lap.
+        "kafka": kafka,
+        # Nguon anh do client khai (header X-Source): picamera/usbcam = Pi that, webcam/folder = gia lap.
         # Khong doan theo IP: qua SSH tunnel, Pi that cung goi tu 127.0.0.1
         "source": source,
         "local": source in ("webcam", "folder"),
@@ -665,7 +666,9 @@ if __name__ == "__main__":
 
         def kafka_handler(jpeg, meta):
             return process_frame(jpeg, meta["client_id"], meta["source"], meta["room_id"],
-                                 meta["prev_timing"], time.perf_counter(), 0.0)
+                                 meta["prev_timing"], time.perf_counter(), 0.0,
+                                 {"broker": os.environ["LAB5_KAFKA"], "send_topic": "send_image",
+                                  "result_topic": "receive_result", "seq": meta["seq"]})
 
         threading.Thread(target=kafka_io.serve,
                          args=(os.environ["LAB5_KAFKA"], kafka_handler), daemon=True).start()

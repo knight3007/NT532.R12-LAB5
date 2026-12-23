@@ -10,7 +10,7 @@ const LINES = [
   { key: 'server_ms', name: 'Tổng server', color: '#e8912d' },
   { key: 'detect_ms', name: 'MTCNN', color: '#c9a227' },
   { key: 'embed_ms', name: 'FaceNet', color: '#d64545' },
-  { key: 'network_ms', name: 'Mạng + HTTP', color: '#1f9d8f' },
+  { key: 'network_ms', name: 'Mạng + Kafka', color: '#1f9d8f' },
 ]
 
 function useStats(limit) {
@@ -70,7 +70,7 @@ export default function LatencyPage() {
         <div className="kpi"><b>{ms(s.rtt_ms?.median)}<small>ms</small></b><span>Trung vị</span></div>
         <div className="kpi"><b>{ms(s.rtt_ms?.p95)}<small>ms</small></b><span>p95 (95% frame nhanh hơn)</span></div>
         <div className="kpi"><b>{ms(s.server_ms?.mean)}<small>ms</small></b><span>Xử lý server, trung bình</span></div>
-        <div className="kpi"><b>{ms(s.network_ms?.mean)}<small>ms</small></b><span>Mạng + HTTP, trung bình</span></div>
+        <div className="kpi"><b>{ms(s.network_ms?.mean)}<small>ms</small></b><span>Mạng + Kafka, trung bình</span></div>
         <div className="kpi"><b className="num">{s.rtt_ms?.n ?? 0}</b><span>Frame đủ số liệu / {stats?.window ?? 0} gần nhất</span></div>
       </div>
 
@@ -108,7 +108,7 @@ export default function LatencyPage() {
       <section className="card">
         <h2>Thống kê từng giai đoạn (ms)</h2>
         <StageTable stages={s} />
-        <p className="note">Vòng gửi → nhận = Mạng + HTTP + Tổng xử lý server. Tổng đầu-cuối thêm thời gian chụp, nén và hiển thị trên Pi.</p>
+        <p className="note">Vòng gửi → nhận = Mạng + Kafka + Tổng xử lý server. Tổng đầu-cuối thêm thời gian chụp, nén và hiển thị trên Pi.</p>
       </section>
     </>
   )

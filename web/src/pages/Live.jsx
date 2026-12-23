@@ -71,6 +71,18 @@ export default function LivePage() {
       </div>
       <div className="stack">
         <Result ev={latest} stale={stale} />
+        {latest?.kafka && (
+          <section className={`card ${stale ? 'is-stale' : ''}`}>
+            <h2>Truyền qua Kafka</h2>
+            <dl className="beat-stats" style={{ opacity: stale ? .55 : 1 }}>
+              <div><dt>Broker</dt><dd>{latest.kafka.broker}</dd></div>
+              <div><dt>Pi → Server</dt><dd>{latest.kafka.send_topic}</dd></div>
+              <div><dt>Server → Pi</dt><dd>{latest.kafka.result_topic}</dd></div>
+              <div><dt>Message</dt><dd>#{latest.kafka.seq}</dd></div>
+              <div><dt>Room ID</dt><dd>{latest.room_id || '—'}</dd></div>
+            </dl>
+          </section>
+        )}
         <Heartbeat />
         <Recent events={detected} />
       </div>

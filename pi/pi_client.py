@@ -87,6 +87,13 @@ def picamera_frames(width, height):
         cam.stop()
 
 
+def on_raspberry_pi():
+    try:
+        return "Raspberry Pi" in Path("/proc/device-tree/model").read_text(errors="ignore")
+    except OSError:
+        return False
+
+
 def webcam_frames(width, height):
     cap = cv2.VideoCapture(0)
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
@@ -154,7 +161,7 @@ def recognize_remote(session, server, jpeg, prev_timing=None, timeout=5.0, token
     """
     headers = {"Content-Type": "image/jpeg", "X-Client-Id": client_id, "X-Room-Id": room_id}
     if source:
-        # Nguon anh: picamera = Pi that; webcam / folder = gia lap tren may khac
+        # Nguon anh: picamera / usbcam = Pi that; webcam / folder = gia lap tren may khac
         headers["X-Source"] = source
     if token:
         headers["X-Api-Key"] = token
@@ -201,6 +208,8 @@ def measure_once(frames, session, args, prev_timing=None, show=None, seq=None):
     timing["encode_ms"] = ms_since(started)
 
     source = args.source if args.source in ("picamera", "webcam") else "folder"
+    if source == "webcam" and on_raspberry_pi():
+        source = "usbcam"  # camera USB tren Pi that; server coi "webcam" la client gia lap
     if args.transport == "kafka":
         payload = None
         if prev_timing:
